@@ -1,0 +1,6 @@
+.env
+logs/
+output/*
+!output/.gitkeep
+__pycache__/
+*.pyc

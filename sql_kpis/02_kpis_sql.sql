@@ -1,5 +1,8 @@
+-- KPIs — Data Warehouse AdventureWorks (executados pela task calculate_kpis do Airflow)
+-- Cada bloco inicia com '-- KPI N — Título' (formato usado pelo parser em etl/kpis.py)
 
-- KPI 1 — Receita total de vendas por período (mês/ano)
+
+-- KPI 1 — Receita total de vendas por período (mês/ano)
 
 SELECT
     dd.year,
@@ -13,7 +16,7 @@ ORDER BY dd.year, dd.month;
 
 
 
-- KPI 2 — Ticket médio por pedido
+-- KPI 2 — Ticket médio por pedido
 
 SELECT
     ROUND(AVG(total_pedido), 2) AS ticket_medio
@@ -27,7 +30,7 @@ FROM (
 
 
 
-- KPI 3 — Quantidade vendida por categoria de produto
+-- KPI 3 — Quantidade vendida por categoria de produto
 
 SELECT
     dp.category_name,
@@ -40,7 +43,7 @@ ORDER BY quantidade_total_vendida DESC;
 
 
 
-- KPI 4 — Top N produtos por receita (exemplo com N = 10)
+-- KPI 4 — Top N produtos por receita (exemplo com N = 10)
 
 SELECT
     dp.product_name,
@@ -55,7 +58,7 @@ LIMIT 10;
 
 
 
-- KPI 5 — Receita por território de vendas
+-- KPI 5 — Receita por território de vendas
 
 SELECT
     dt.territory_name,

@@ -29,7 +29,7 @@
 | `line_total` | NUMERIC(19,4) | Métrica | `SalesOrderDetail.LineTotal` | Valor total da linha (receita) |
 | `standard_cost` | NUMERIC(19,4) | Métrica | `Production.Product.StandardCost` | Custo padrão do produto (para margem) |
 | `online_order_flag` | BOOLEAN | Métrica/atributo | `SalesOrderHeader.OnlineOrderFlag` | Indica canal (venda online x revenda) |
-| `source_modified_date` | TIMESTAMP | Controle ETL | `SalesOrderDetail.ModifiedDate` | Usado para watermark incremental |
+| `source_modified_date` | TIMESTAMP | Controle ETL | maior entre `SalesOrderDetail.ModifiedDate` e `SalesOrderHeader.ModifiedDate` | Detecção de itens novos/alterados (carga incremental) |
 | `dw_load_date` | TIMESTAMP | Controle ETL | — | Data/hora em que o registro foi carregado no DW |
 
 **Chave primária alternativa (natural key da fato):** `(sales_order_id, sales_order_detail_id)` — usada pela ETL para identificar se uma linha já existe (upsert).
@@ -67,7 +67,7 @@
 | `category_name` | VARCHAR(50) | — | `ProductCategory.Name` | Categoria (hierarquia nível 1) |
 | `subcategory_name` | VARCHAR(50) | — | `ProductSubcategory.Name` | Subcategoria (hierarquia nível 2) |
 | `list_price` | NUMERIC(19,4) | — | `Product.ListPrice` | Preço de tabela |
-| `source_modified_date` | TIMESTAMP | Controle ETL | `Product.ModifiedDate` | Watermark incremental |
+| `source_modified_date` | TIMESTAMP | Controle ETL | maior entre `Product`, `ProductSubcategory` e `ProductCategory` `.ModifiedDate` | Detecção de alterações (carga incremental) |
 | `dw_load_date` | TIMESTAMP | Controle ETL | — | Data de carga no DW |
 
 ---
@@ -84,7 +84,7 @@
 | `city` | VARCHAR(30) | — | `Person.Address.City` | Cidade |
 | `state_province` | VARCHAR(50) | — | `Person.StateProvince.Name` | Estado/província |
 | `country_region` | VARCHAR(50) | — | `Person.CountryRegion.Name` | País |
-| `source_modified_date` | TIMESTAMP | Controle ETL | `Customer.ModifiedDate` | Watermark incremental |
+| `source_modified_date` | TIMESTAMP | Controle ETL | maior `ModifiedDate` entre `Customer`, `Person`, `Store`, `BusinessEntityAddress`, `Address`, `StateProvince` e `CountryRegion` | Detecção de alterações (carga incremental) |
 | `dw_load_date` | TIMESTAMP | Controle ETL | — | Data de carga no DW |
 
 ---
@@ -98,6 +98,8 @@
 | `territory_name` | VARCHAR(50) | — | `SalesTerritory.Name` | Nome do território |
 | `country_region_code` | VARCHAR(3) | — | `SalesTerritory.CountryRegionCode` | Código do país |
 | `territory_group` | VARCHAR(50) | — | `SalesTerritory.Group` | Grupo/continente |
+| `source_modified_date` | TIMESTAMP | Controle ETL | `SalesTerritory.ModifiedDate` | Detecção de alterações (carga incremental) |
+| `dw_load_date` | TIMESTAMP | Controle ETL | — | Data/hora da última carga do registro no DW |
 
 ---
 
@@ -110,6 +112,8 @@
 | `full_name` | VARCHAR(150) | — | `Person.Person` | Nome do vendedor |
 | `sales_quota` | NUMERIC(19,4) | — | `SalesPerson.SalesQuota` | Meta de vendas |
 | `is_unknown_member` | BOOLEAN | — | — | `TRUE` para o registro genérico "Venda Online / Sem Vendedor" |
+| `source_modified_date` | TIMESTAMP | Controle ETL | maior entre `SalesPerson.ModifiedDate` e `Person.ModifiedDate` | Detecção de alterações (carga incremental) |
+| `dw_load_date` | TIMESTAMP | Controle ETL | — | Data/hora da última carga do registro no DW |
 
 
 
@@ -125,6 +129,8 @@
 | `discount_pct` | NUMERIC(10,4) | — | `SpecialOffer.DiscountPct` | Percentual de desconto |
 | `promotion_type` | VARCHAR(50) | — | `SpecialOffer.Type` | Tipo da promoção |
 | `promotion_category` | VARCHAR(50) | — | `SpecialOffer.Category` | Categoria da promoção |
+| `source_modified_date` | TIMESTAMP | Controle ETL | `SpecialOffer.ModifiedDate` | Detecção de alterações (carga incremental) |
+| `dw_load_date` | TIMESTAMP | Controle ETL | — | Data/hora da última carga do registro no DW |
 
 
 ---
@@ -139,6 +145,19 @@
 | `last_extracted_timestamp` | TIMESTAMP | Último `ModifiedDate` processado com sucesso |
 | `last_run_datetime` | TIMESTAMP | Data/hora da última execução da ETL |
 | `rows_processed` | INT | Quantidade de linhas processadas na última execução |
+
+## 9. Log de Cargas: `staging.etl_load_log`
+
+Registro gravado por cada task do Airflow, para comprovar a carga incremental.
+
+| Coluna | Tipo | Descrição |
+|---|---|---|
+| `log_id` | BIGSERIAL | Identificador do registro |
+| `dag_run_id` | VARCHAR(250) | `run_id` da execução da DAG no Airflow |
+| `task_name` | VARCHAR(100) | Etapa (ex.: `extract:Sales.SalesOrderDetail`, `load:fact_sales`) |
+| `target_table` | VARCHAR(100) | Tabela de destino (staging ou dw) |
+| `rows_affected` | INT | Linhas inseridas/atualizadas naquela execução |
+| `logged_at` | TIMESTAMP | Data/hora do registro |
 
 ---
 

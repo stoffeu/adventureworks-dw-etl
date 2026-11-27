@@ -1,0 +1,168 @@
+# Ambiente completo do projeto:
+#   sqlserver     -> origem OLTP (AdventureWorks2016 restaurado automaticamente)
+#   dw-postgres   -> Data Warehouse (DDL executado na 1ª subida)
+#   airflow-db    -> banco de metadados do Airflow
+#   airflow-*     -> Apache Airflow 2.10 (LocalExecutor): init, webserver e scheduler
+#
+# Subir:   docker compose up -d --build
+# Airflow: http://localhost:8080  (usuário/senha: airflow / airflow)
+
+x-airflow-common: &airflow-common
+  build: ./docker/airflow
+  image: adventureworks-airflow:2.10.5
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__FERNET_KEY: ""
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Sao_Paulo
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: America/Sao_Paulo
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: 30
+    PYTHONPATH: /opt/airflow
+    # ---- Airflow Connections usadas pela ETL (etl/config.py) ----
+    AIRFLOW_CONN_ADVENTUREWORKS_MSSQL: >-
+      {"conn_type": "mssql", "host": "sqlserver", "port": 1433,
+       "schema": "AdventureWorks2016", "login": "sa",
+       "password": "${MSSQL_SA_PASSWORD:-AdvWorks@2025}"}
+    AIRFLOW_CONN_DW_POSTGRES: >-
+      {"conn_type": "postgres", "host": "dw-postgres", "port": 5432,
+       "schema": "${DW_POSTGRES_DB:-adworks_db}",
+       "login": "${DW_POSTGRES_USER:-postgres}",
+       "password": "${DW_POSTGRES_PASSWORD:-123}"}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./etl:/opt/airflow/etl
+    - ./ddl:/opt/airflow/ddl:ro
+    - ./sql_kpis:/opt/airflow/sql_kpis:ro
+    - ./output:/opt/airflow/output
+    - ./logs:/opt/airflow/logs
+  depends_on: &airflow-common-depends-on
+    airflow-db:
+      condition: service_healthy
+    dw-postgres:
+      condition: service_healthy
+    sqlserver:
+      condition: service_healthy
+
+services:
+  # ------------------------------------------------------------ ORIGEM (OLTP)
+  sqlserver:
+    build: ./docker/sqlserver
+    image: adventureworks-sqlserver:2022
+    platform: linux/amd64
+    container_name: adventureworks-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-AdvWorks@2025}
+      MSSQL_MEMORY_LIMIT_MB: 2048
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -b -Q \"IF DB_ID('AdventureWorks2016') IS NULL OR DATABASEPROPERTYEX('AdventureWorks2016','Status') <> 'ONLINE' THROW 50000, 'restaurando', 1\""]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------- DESTINO (DATA WAREHOUSE)
+  dw-postgres:
+    image: postgres:16
+    container_name: adventureworks-dw-postgres
+    environment:
+      POSTGRES_USER: ${DW_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${DW_POSTGRES_PASSWORD:-123}
+      POSTGRES_DB: ${DW_POSTGRES_DB:-adworks_db}
+    ports:
+      - "5439:5432"
+    volumes:
+      - dw-postgres-data:/var/lib/postgresql/data
+      - ./ddl:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ AIRFLOW
+  airflow-db:
+    image: postgres:16
+    container_name: airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/logs /opt/airflow/output
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/airflow/logs /opt/airflow/output
+        exec /entrypoint airflow version
+    user: "0:0"
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-airflow}
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: airflow-webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: airflow-scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  sqlserver-data:
+  dw-postgres-data:
+  airflow-db-data:

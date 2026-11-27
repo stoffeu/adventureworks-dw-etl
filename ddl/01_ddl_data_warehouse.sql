@@ -142,6 +142,18 @@ CREATE TABLE staging.etl_control (
     rows_processed             INT DEFAULT 0
 );
 
+COMMENT ON TABLE staging.etl_control IS 'Watermark (último ModifiedDate extraído) por tabela de origem - base da carga incremental';
+
+-- Log de cada etapa executada pelo Airflow (linhas afetadas por task / execução)
+CREATE TABLE staging.etl_load_log (
+    log_id         BIGSERIAL PRIMARY KEY,
+    dag_run_id     VARCHAR(250) NOT NULL,
+    task_name      VARCHAR(100) NOT NULL,
+    target_table   VARCHAR(100) NOT NULL,
+    rows_affected  INT NOT NULL,
+    logged_at      TIMESTAMP NOT NULL DEFAULT now()
+);
+
 
 
 
@@ -223,7 +235,9 @@ CREATE TABLE dw.dim_sales_territory (
     territory_id          INT NOT NULL UNIQUE,   
     territory_name         VARCHAR(50) NOT NULL,
     country_region_code   VARCHAR(3),
-    territory_group        VARCHAR(50)
+    territory_group        VARCHAR(50),
+    source_modified_date   TIMESTAMP,
+    dw_load_date            TIMESTAMP NOT NULL DEFAULT now()
 );
 
 
@@ -234,7 +248,9 @@ CREATE TABLE dw.dim_sales_person (
     sales_person_id       INT UNIQUE,            
     full_name              VARCHAR(150),
     sales_quota            NUMERIC(19,4),
-    is_unknown_member      BOOLEAN NOT NULL DEFAULT FALSE
+    is_unknown_member      BOOLEAN NOT NULL DEFAULT FALSE,
+    source_modified_date   TIMESTAMP,
+    dw_load_date            TIMESTAMP NOT NULL DEFAULT now()
 );
 
 -- Registro fixo "unknown member"
@@ -254,7 +270,9 @@ CREATE TABLE dw.dim_promotion (
     description            VARCHAR(255),
     discount_pct           NUMERIC(10,4),
     promotion_type         VARCHAR(50),
-    promotion_category     VARCHAR(50)
+    promotion_category     VARCHAR(50),
+    source_modified_date   TIMESTAMP,
+    dw_load_date            TIMESTAMP NOT NULL DEFAULT now()
 );
 
 
